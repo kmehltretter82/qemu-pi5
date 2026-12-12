@@ -207,3 +207,29 @@ Next, in QEMU: put each remaining suspect touched before 3.4 s in
 stall-ranges with `serror`, one at a time, and list the probe each would
 stop; rank by whether the vendor kernel also touches it (a block the vendor
 kernel uses is unlikely to stall).
+
+2026-12-12, stall sweep (`scripts/pi500p-stall-sweep.sh`): one suspect at a
+time in stall-ranges with `serror`. Time and the probe that would stop:
+
+| Block | Stops at | In |
+|---|---|---|
+| l2-intc 0x107d510600 | 0.89 s | brcmstb_l2_edge_intc_probe |
+| l2-intc 0x107d517000 | 1.01 s | brcmstb_l2_lvl_intc_probe |
+| l2-intc 0x107c502000 | 1.09 s | brcmstb_l2_edge_intc_probe |
+| gpio 0x107d508500 / 0x107d517c00 | 1.15 s | brcmstb_gpio_probe |
+| pinctrl 0x107d504100 | 1.49 s | brcmstb_pmx_set |
+| rng200 | 1.58 s | iproc_rng200_init |
+| avs-monitor | 1.82 s | bcm2711_get_temp |
+| sdio2 | 2.30 s | sdhci_reset |
+| pm/watchdog | 2.55 s | bcm2835_wdt_probe |
+| reset 0x1001504318 | 2.68 s | brcm_pcie_bridge_sw_init_set_generic |
+| DWC2 (forced) | 2.85 s | dwc2_driver_probe |
+| RP1 USB | 2.91 s | dwc3_core_probe |
+| RP1 GPIO | 2.97 s | regmap read (rp1 pinctrl) |
+| DVP | 3.20 s | clk_disable_unused |
+
+Every one is before netconsole (3.38 s), so each would give the board's
+silent hang. The vendor kernel uses all of them except DWC2 and the
+0x107d517000 L2 controller (disabled in its tree), so a register stall of
+those is unlikely. Each of the two has been ruled out alone on the board;
+both together have not.
