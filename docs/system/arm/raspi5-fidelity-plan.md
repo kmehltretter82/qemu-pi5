@@ -130,7 +130,7 @@ once on the board.
 | Phase 0.1 lockup-panic boot | pending |
 | Phase 0.2 register snapshots | first attempt reset the board, see findings |
 | Phase 0.3 firmware state | domains and clocks recorded; DT fixups pending |
-| Phase 0.4 DTB comparison | pending |
+| Phase 0.4 DTB comparison | done, evidence/pi500p-dt-diff-20261212.txt |
 | Phase 0.5 deliberate stall | not authorised |
 | Phase 1 gating | stall-ranges + DWC2/USB-domain gate with hang/serror/log done; DT-driven domain map pending |
 | Phase 2 devices | pending |
@@ -160,3 +160,19 @@ last line names the stalling register after the reset.
 The board's journal is volatile (`no persistent journal was found`), so the
 absence of earlier boots in `journalctl --list-boots` says nothing about how
 far a test kernel got.
+
+2026-12-12, phase 0.4. Against the live vendor device tree, the 7.4 DTB
+enables two BCM2712 blocks the vendor tree explicitly disables: DWC2
+(0x1000480000) and the bcm7271 L2 interrupt controller at 0x107d517000.
+The vendor kernel never touches either. Both are prime suspects:
+
+* 0x107d517000 was the first block of the phase 0.2 dump that froze the
+  board (an earlier run had failed with EINVAL mapping that same page,
+  before any read). It is also the first unmodelled block Linux touches in
+  `raspi500p` (147 accesses, from early irqchip init).
+* DWC2 sits in USB power domain 6, which the firmware leaves off.
+
+Next board test, once approved: a single fsynced read of 0x107d517000
+under the vendor kernel, then (if that is fine) DWC2's GSNPSID. In QEMU:
+`stall-ranges=0x107d517000+0x10:l2-intc-7d517000` with `serror` shows
+which driver and init call would hang there.

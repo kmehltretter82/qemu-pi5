@@ -1,0 +1,6 @@
+# Nodes enabled in the upstream 7.4 bcm2712-d-rpi-5-b.dtb that are not enabled
+# in the live vendor device tree (/proc/device-tree, 6.18.34+rpt-rpi-2712,
+# Raspberry Pi 500+ 0x00e04190), matched by unit address and compatible.
+# 'absent' for RP1 nodes partly reflects the vendor tree's different RP1
+# addressing; DWC2 and the l2-intc at 0x7d517000 are explicitly disabled.
+
