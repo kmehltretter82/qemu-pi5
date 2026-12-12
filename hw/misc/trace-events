@@ -442,3 +442,9 @@ iommu_testdev_dma_read(uint64_t gva, uint32_t len) "gva=0x%" PRIx64 " len=%u"
 iommu_testdev_dma_verify(uint32_t expected, uint32_t actual) "expected=0x%x actual=0x%x"
 iommu_testdev_dma_result(uint32_t result) "DMA completed result=0x%x"
 iommu_testdev_dma_armed(bool armed) "armed=%d"
+
+# bcm2712_firmware.c
+bcm2712_fw_tag(uint32_t tag, uint32_t bufsize, int resp) "tag 0x%08x bufsize %u resp %d"
+bcm2712_fw_clock(uint32_t tag, uint32_t id, uint32_t val) "tag 0x%08x clock %u val 0x%08x"
+bcm2712_fw_domain(bool set, uint32_t id, uint32_t val) "set %d domain %u val %u"
+bcm2712_fw_power(bool set, uint32_t id, uint32_t val) "set %d legacy power id %u val 0x%x"

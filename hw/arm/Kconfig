@@ -368,6 +368,7 @@ config RASPI5
     select DEVICE_TREE
     select BCM2712_SDHCI
     select UNIMP
+    select BCM2712_FIRMWARE
 
 config RASPI
     bool
