@@ -37,6 +37,7 @@
 #include "migration/vmstate.h"
 #include "net/net.h"
 #include "trace.h"
+#include "rp1_clocks_reset.h"
 
 #define RP1_BAR0_SIZE       0x4000
 #define RP1_BAR1_SIZE       0x400000
@@ -45,6 +46,9 @@
 #define RP1_ETH_SIZE        0x4000
 #define RP1_ETH_SOURCE      6
 #define RP1_APBS_BASE       0x108000
+#define RP1_CLK_BASE        0x18000
+#define PLL_CS_LOCK         (1u << 31)
+#define PLL_PWR_PD          (1u << 0)
 #define RP1_APBS_SIZE       0x1000
 #define MSIX_CFG_BASE       0x8
 #define MSIX_CFG_ENABLE     (1u << 0)
@@ -141,6 +145,47 @@ static const MemoryRegionOps rp1_apbs_ops = {
     .valid = { .min_access_size = 4, .max_access_size = 4 },
 };
 
+/*
+ * Clock manager (drivers/clk/clk-rp1.c): a register file that starts with
+ * the values the firmware leaves on hardware.  The three PLLs at 0x8000,
+ * 0xc000 and 0x10000 report lock in CS bit 31 while their PWR register has
+ * the power-down bit clear; they lock at once.
+ */
+static bool rp1_clk_is_pll_cs(hwaddr addr)
+{
+    return addr == 0x8000 || addr == 0xc000 || addr == 0x10000;
+}
+
+static uint64_t rp1_clk_read(void *opaque, hwaddr addr, unsigned size)
+{
+    RP1State *s = opaque;
+    uint32_t v = s->clk[addr / 4];
+
+    if (rp1_clk_is_pll_cs(addr)) {
+        v &= ~PLL_CS_LOCK;
+        if (!(s->clk[(addr + 4) / 4] & PLL_PWR_PD)) {
+            v |= PLL_CS_LOCK;
+        }
+    }
+    return v;
+}
+
+static void rp1_clk_write(void *opaque, hwaddr addr, uint64_t value,
+                          unsigned size)
+{
+    RP1State *s = opaque;
+
+    trace_rp1_clk_write(addr, value);
+    s->clk[addr / 4] = value;
+}
+
+static const MemoryRegionOps rp1_clk_ops = {
+    .read = rp1_clk_read,
+    .write = rp1_clk_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4 },
+};
+
 static void rp1_realize(PCIDevice *pdev, Error **errp)
 {
     RP1State *s = RP1(pdev);
@@ -183,6 +228,9 @@ static void rp1_realize(PCIDevice *pdev, Error **errp)
     memory_region_init_io(&s->apbs, OBJECT(s), &rp1_apbs_ops, s,
                           "rp1-pcie-apbs", RP1_APBS_SIZE);
     memory_region_add_subregion(&s->bar1, RP1_APBS_BASE, &s->apbs);
+    memory_region_init_io(&s->clocks, OBJECT(s), &rp1_clk_ops, s,
+                          "rp1-clocks", RP1_CLK_SIZE);
+    memory_region_add_subregion(&s->bar1, RP1_CLK_BASE, &s->clocks);
 
     qdev_init_gpio_in(DEVICE(s), rp1_irq, RP1_NUM_IRQS);
 
@@ -214,6 +262,10 @@ static void rp1_reset(DeviceState *dev)
 {
     RP1State *s = RP1(dev);
 
+    memset(s->clk, 0, sizeof(s->clk));
+    for (unsigned i = 0; i < ARRAY_SIZE(rp1_clocks_reset); i++) {
+        s->clk[rp1_clocks_reset[i].offset / 4] = rp1_clocks_reset[i].value;
+    }
     memset(s->cfg, 0, sizeof(s->cfg));
     memset(s->held, 0, sizeof(s->held));
     msix_reset(PCI_DEVICE(dev));
@@ -236,6 +288,7 @@ static const VMStateDescription vmstate_rp1 = {
         VMSTATE_PCI_DEVICE(parent_obj, RP1State),
         VMSTATE_MSIX(parent_obj, RP1State),
         VMSTATE_UINT32_ARRAY(cfg, RP1State, RP1_NUM_IRQS),
+        VMSTATE_UINT32_ARRAY(clk, RP1State, RP1_CLK_SIZE / 4),
         VMSTATE_BOOL_ARRAY(level, RP1State, RP1_NUM_IRQS),
         VMSTATE_BOOL_ARRAY(held, RP1State, RP1_NUM_IRQS),
         VMSTATE_END_OF_LIST()

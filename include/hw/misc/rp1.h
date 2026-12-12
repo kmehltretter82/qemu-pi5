@@ -13,6 +13,7 @@
 OBJECT_DECLARE_SIMPLE_TYPE(RP1State, RP1)
 
 #define RP1_NUM_IRQS 61
+#define RP1_CLK_SIZE 0x10040
 
 struct RP1State {
     PCIDevice parent_obj;
@@ -20,6 +21,8 @@ struct RP1State {
     MemoryRegion bar1;      /* peripherals */
     MemoryRegion sram;      /* BAR2 */
     MemoryRegion apbs;
+    MemoryRegion clocks;
+    uint32_t clk[RP1_CLK_SIZE / 4];
     UnimplementedDeviceState unimp;
     CadenceGEMState gem;
     uint32_t cfg[RP1_NUM_IRQS];
