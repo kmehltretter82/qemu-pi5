@@ -9,6 +9,7 @@
 #include "hw/arm/bcm2712.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
+#include "hw/misc/unimp.h"
 #include "system/system.h"
 #include "target/arm/gtimer.h"
 
@@ -160,6 +161,16 @@ static void bcm2712_realize(DeviceState *dev, Error **errp)
     }
     sysbus_connect_irq(SYS_BUS_DEVICE(&s->pcie1), 4,
                        qdev_get_gpio_in(gic, BCM2712_PCIE1_CTRL_SPI));
+
+    /*
+     * Every BCM2712 peripheral without a model reads as zero and ignores
+     * writes, logged with -d unimp.  Without this, Linux takes a
+     * synchronous external abort on the first unmodeled register that a
+     * hardware device tree makes it touch.  Modeled devices sit above
+     * this at priority 0.
+     */
+    create_unimplemented_device("bcm2712-periph", BCM2712_PERIPH_BASE,
+                                BCM2712_PERIPH_SIZE);
 }
 
 static const Property bcm2712_properties[] = {

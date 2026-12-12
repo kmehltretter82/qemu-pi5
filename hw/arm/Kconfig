@@ -367,6 +367,7 @@ config RASPI5
     select PL011
     select DEVICE_TREE
     select BCM2712_SDHCI
+    select UNIMP
 
 config RASPI
     bool
