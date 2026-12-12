@@ -194,3 +194,16 @@ leaves disabled. Board test that is cheaper than a register read: one
 tryboot of the unchanged stock kernel with a DTB copy that only sets
 `status = "disabled"` on that node (with `fdtput`). If it boots, the
 hypothesis holds.
+
+2026-12-12, 21:02 UTC, board test of that hypothesis: the stock RT kernel
+with only the 0x107d517000 L2 interrupt controller disabled hung the same
+way (no ping, no ssh, no netconsole line after 8 minutes; needs a power
+cycle). The hypothesis is disproven as the sole cause. The L2 controller
+may still stall a read (the frozen dump), but the boot hang needs another
+block, or another reason. Since even built-in netconsole sends nothing,
+the board stops before eth0 is up (3.4 s in QEMU) or never brings it up.
+
+Next, in QEMU: put each remaining suspect touched before 3.4 s in
+stall-ranges with `serror`, one at a time, and list the probe each would
+stop; rank by whether the vendor kernel also touches it (a block the vendor
+kernel uses is unlikely to stall).
