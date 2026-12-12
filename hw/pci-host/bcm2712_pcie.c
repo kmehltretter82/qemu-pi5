@@ -359,7 +359,7 @@ static const PCIIOMMUOps bcm2712_pcie_iommu_ops = {
 static const char *bcm2712_pcie_root_bus_path(PCIHostState *host,
                                               PCIBus *rootbus)
 {
-    return "0001:00";
+    return BCM2712_PCIE_HOST(host)->root_bus_path;
 }
 
 static void bcm2712_pcie_root_bus_class_init(ObjectClass *oc,
@@ -383,7 +383,7 @@ static void bcm2712_pcie_root_realize(PCIDevice *dev, Error **errp)
     BCM2712PCIeHost *host = bcm2712_pcie_root_to_host(root);
     PCIBridge *bridge = PCI_BRIDGE(dev);
 
-    bridge->bus_name = "pcie1";
+    bridge->bus_name = host->bus_name;
     pci_set_word(dev->config + PCI_COMMAND,
                  PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
     pci_config_set_interrupt_pin(dev->config, 1);
@@ -500,6 +500,9 @@ static void bcm2712_pcie_host_realize(DeviceState *dev, Error **errp)
         error_setg(errp, "BCM2712 PCIe host requires an MSI message region");
         return;
     }
+    if (!s->bus_name) {
+        s->bus_name = g_strdup("pcie1");
+    }
 
     for (unsigned int i = 0; i < ARRAY_SIZE(s->pci.intx); i++) {
         sysbus_init_irq(sbd, &s->pci.intx[i]);
@@ -513,7 +516,11 @@ static void bcm2712_pcie_host_realize(DeviceState *dev, Error **errp)
     memory_region_init(&s->pci.memory, OBJECT(s), "bcm2712-pcie-memory",
                        UINT64_MAX);
 
-    host->bus = pci_register_root_bus(dev, "bcm2712-pcie-root",
+    g_autofree char *root_name = g_strdup_printf("%s-root", s->bus_name);
+
+    snprintf(s->root_bus_path, sizeof(s->root_bus_path), "%04x:00",
+             s->domain);
+    host->bus = pci_register_root_bus(dev, root_name,
                                       bcm2712_pcie_set_irq,
                                       pci_swizzle_map_irq_fn, s,
                                       &s->pci.memory, &s->pci.io, 0, 4,
@@ -565,9 +572,16 @@ static void bcm2712_pcie_host_init(Object *obj)
     qdev_prop_set_bit(DEVICE(&s->root), "multifunction", false);
 }
 
+static const Property bcm2712_pcie_host_properties[] = {
+    DEFINE_PROP_STRING("bus-name", BCM2712PCIeHost, bus_name),
+    DEFINE_PROP_UINT32("domain", BCM2712PCIeHost, domain, 1),
+};
+
 static void bcm2712_pcie_host_class_init(ObjectClass *oc, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(oc);
+
+    device_class_set_props(dc, bcm2712_pcie_host_properties);
     PCIHostBridgeClass *hc = PCI_HOST_BRIDGE_CLASS(oc);
 
     hc->root_bus_path = bcm2712_pcie_root_bus_path;

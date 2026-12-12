@@ -55,6 +55,9 @@ struct BCM2712PCIeHost {
     bool outbound_programmed[BCM2712_PCIE_NUM_OUTBOUND];
     BCM2712PCIeInbound inbound[BCM2712_PCIE_NUM_INBOUND];
     MemoryRegion *msi_region;
+    char *bus_name;         /* secondary bus, e.g. "pcie1" */
+    uint32_t domain;        /* Linux PCI domain, from linux,pci-domain */
+    char root_bus_path[8];
     hwaddr msi_cpu_addr;
 };
 
