@@ -176,3 +176,21 @@ Next board test, once approved: a single fsynced read of 0x107d517000
 under the vendor kernel, then (if that is fine) DWC2's GSNPSID. In QEMU:
 `stall-ranges=0x107d517000+0x10:l2-intc-7d517000` with `serror` shows
 which driver and init call would hang there.
+
+2026-12-12, QEMU with `gated-access=serror`:
+
+* `stall-ranges=0x107d517000+0x10` aborts at 1.007 s in
+  `brcmstb_l2_intc_probe` (platform_irqchip_probe). On the board, a stall
+  there would come about 2.4 s before netconsole starts (3.38 s in QEMU)
+  and before the console moves off the boot console. That matches the
+  silent hang: no netconsole line, nothing persistent.
+* A forced DWC2 stall aborts at 2.85 s in `dwc2_driver_probe` from deferred
+  probe. Without forcing it, the gate never fires: Linux powers USB domain 6
+  through the firmware before touching DWC2, as it should.
+
+Hypothesis: the stock RT kernel hangs on the board when it probes the
+bcm7271 L2 interrupt controller at 0x107d517000, which the vendor tree
+leaves disabled. Board test that is cheaper than a register read: one
+tryboot of the unchanged stock kernel with a DTB copy that only sets
+`status = "disabled"` on that node (with `fdtput`). If it boots, the
+hypothesis holds.
