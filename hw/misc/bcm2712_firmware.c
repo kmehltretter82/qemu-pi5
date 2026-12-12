@@ -237,6 +237,9 @@ static int bcm2712_fw_tag(BCM2712FirmwareState *s, uint32_t tag, hwaddr v,
         if (id < BCM2712_FW_NDOMAINS) {
             if (tag == T_SET_DOMAIN_STATE) {
                 s->domain[id] = val & 1;
+                if (id == 6) {      /* RPI_POWER_DOMAIN_USB */
+                    qemu_set_irq(s->usb_power, s->domain[id]);
+                }
             }
             wr(v + 4, s->domain[id]);
         }
@@ -250,6 +253,9 @@ static int bcm2712_fw_tag(BCM2712FirmwareState *s, uint32_t tag, hwaddr v,
         if (id < BCM2712_FW_NPOWER) {
             if (tag == T_SET_POWER_STATE) {
                 s->power[id] = val & 1;
+                if (id == 3) {      /* RPI_OLD_POWER_DOMAIN_USB */
+                    qemu_set_irq(s->usb_power, s->power[id]);
+                }
             }
             wr(v + 4, s->power[id]);
         } else {
@@ -382,6 +388,7 @@ static void bcm2712_fw_realize(DeviceState *dev, Error **errp)
                           TYPE_BCM2712_FIRMWARE, 0x40);
     sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->iomem);
     sysbus_init_irq(SYS_BUS_DEVICE(s), &s->irq);
+    qdev_init_gpio_out_named(dev, &s->usb_power, "usb-power", 1);
 }
 
 static const VMStateDescription vmstate_bcm2712_fw = {

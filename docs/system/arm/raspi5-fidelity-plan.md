@@ -74,6 +74,19 @@ Everything else is validated against these.
 * Tests: a qtest per action; a Linux boot with DWC2 enabled must stop in
   dwc2 when the USB domain is off.
 
+### Phase 1 usage (implemented)
+
+    -global bcm2712.gated-access=hang|serror|log      (default log)
+    -global bcm2712.stall-ranges=0x107d542000+0xf00:avs-monitor,...
+
+DWC2 (0x1000480000) stalls while the firmware model reports the USB power
+domain off (legacy power id 3 / domain 6); it starts off, as on the board.
+`serror` makes Linux print its own external abort with pc and call trace,
+e.g. `pc : regmap_mmio_read32le` for a stall at 0x107d542200 (AVS
+temperature, read by the thermal driver at 1.78 s). `hang` prints
+`bcm2712: CPU3 stalled on read of 0x107d542200 (avs-monitor); pausing the
+VM` and stops the guest.
+
 ## Phase 2: reset values and polled bits
 
 In suspect order, seed each block with its phase 0 snapshot and model what
@@ -119,7 +132,7 @@ once on the board.
 | Phase 0.3 firmware state | domains and clocks recorded; DT fixups pending |
 | Phase 0.4 DTB comparison | pending |
 | Phase 0.5 deliberate stall | not authorised |
-| Phase 1 gating | pending |
+| Phase 1 gating | stall-ranges + DWC2/USB-domain gate with hang/serror/log done; DT-driven domain map pending |
 | Phase 2 devices | pending |
 | Phase 3 firmware DT fixups | pending |
 | Phase 4 comparison script | pending |

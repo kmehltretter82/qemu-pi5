@@ -11,6 +11,12 @@
 #include "hw/core/qdev-properties.h"
 #include "hw/misc/unimp.h"
 #include "system/address-spaces.h"
+#include "system/runstate.h"
+#include "hw/core/cpu.h"
+#include "hw/core/irq.h"
+#include "qemu/error-report.h"
+#include "qemu/log.h"
+#include "qemu/cutils.h"
 #include "system/system.h"
 #include "target/arm/gtimer.h"
 
@@ -55,6 +61,129 @@ static const MemoryRegionOps bcm2712_rescal_ops = {
     .endianness = DEVICE_LITTLE_ENDIAN,
     .valid = { .min_access_size = 4, .max_access_size = 4 },
 };
+
+/*
+ * Bus stalls.  On a Raspberry Pi 500+ a CPU read of some register ranges
+ * never completes: the core stalls and the board stays dead until its
+ * watchdog resets it (seen 2026-12-12 with a /dev/mem dump under the
+ * vendor kernel).  Accesses to a "stall" region take the action chosen
+ * with gated-access:
+ *   hang    report and pause the VM, as the stalled core would stop;
+ *   serror  complete with a bus error, so Linux prints its own
+ *           "synchronous external abort" with pc and call trace;
+ *   log     log and read as zero.
+ * Stall regions are the stall-ranges property and DWC2 while the firmware
+ * reports its USB power domain off.
+ */
+typedef struct BCM2712Stall {
+    BCM2712State *soc;
+    MemoryRegion mr;
+    hwaddr base;
+    char *name;
+} BCM2712Stall;
+
+static MemTxResult bcm2712_bus_stall(BCM2712Stall *st, hwaddr off,
+                                     bool write, uint64_t value)
+{
+    BCM2712State *s = st->soc;
+    const char *action = s->gated_access ? s->gated_access : "log";
+    int cpu = current_cpu ? current_cpu->cpu_index : -1;
+    hwaddr addr = st->base + off;
+
+    if (!strcmp(action, "serror")) {
+        qemu_log_mask(LOG_GUEST_ERROR, "bcm2712: bus error on %s of 0x%"
+                      HWADDR_PRIx " (%s), CPU%d\n", write ? "write" : "read",
+                      addr, st->name, cpu);
+        return MEMTX_ERROR;
+    }
+    if (!strcmp(action, "hang")) {
+        error_report("bcm2712: CPU%d stalled on %s of 0x%" HWADDR_PRIx
+                     " (%s); pausing the VM", cpu, write ? "write" : "read",
+                     addr, st->name);
+        qemu_system_vmstop_request_prepare();
+        qemu_system_vmstop_request(RUN_STATE_PAUSED);
+        if (current_cpu) {
+            cpu_exit(current_cpu);
+        }
+        return MEMTX_OK;
+    }
+    qemu_log_mask(LOG_GUEST_ERROR, "bcm2712: stall region %s of 0x%"
+                  HWADDR_PRIx " (%s), CPU%d, value 0x%" PRIx64 "\n",
+                  write ? "write" : "read", addr, st->name, cpu, value);
+    return MEMTX_OK;
+}
+
+static MemTxResult bcm2712_stall_read(void *opaque, hwaddr off,
+                                      uint64_t *data, unsigned size,
+                                      MemTxAttrs attrs)
+{
+    *data = 0;
+    return bcm2712_bus_stall(opaque, off, false, 0);
+}
+
+static MemTxResult bcm2712_stall_write(void *opaque, hwaddr off,
+                                       uint64_t value, unsigned size,
+                                       MemTxAttrs attrs)
+{
+    return bcm2712_bus_stall(opaque, off, true, value);
+}
+
+static const MemoryRegionOps bcm2712_stall_ops = {
+    .read_with_attrs = bcm2712_stall_read,
+    .write_with_attrs = bcm2712_stall_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 1, .max_access_size = 8 },
+};
+
+static BCM2712Stall *bcm2712_add_stall(BCM2712State *s, hwaddr base,
+                                       uint64_t size, const char *name)
+{
+    BCM2712Stall *st = g_new0(BCM2712Stall, 1);
+
+    st->soc = s;
+    st->base = base;
+    st->name = g_strdup(name);
+    memory_region_init_io(&st->mr, OBJECT(s), &bcm2712_stall_ops, st,
+                          st->name, size);
+    /* Above every model and above the read-as-zero fallback. */
+    memory_region_add_subregion_overlap(get_system_memory(), base, &st->mr,
+                                        100);
+    g_ptr_array_add(s->stalls, st);
+    return st;
+}
+
+static bool bcm2712_parse_stalls(BCM2712State *s, Error **errp)
+{
+    g_auto(GStrv) items = NULL;
+
+    if (!s->stall_ranges || !*s->stall_ranges) {
+        return true;
+    }
+    items = g_strsplit(s->stall_ranges, ",", -1);
+    for (char **it = items; *it; it++) {
+        g_auto(GStrv) parts = g_strsplit(*it, ":", 2);
+        g_auto(GStrv) bs = g_strsplit(parts[0], "+", 2);
+        uint64_t base, size;
+
+        if (!bs[0] || !bs[1] || qemu_strtou64(bs[0], NULL, 0, &base) ||
+            qemu_strtou64(bs[1], NULL, 0, &size) || !size) {
+            error_setg(errp, "bcm2712: bad stall range '%s' "
+                       "(want base+size[:name])", *it);
+            return false;
+        }
+        bcm2712_add_stall(s, base, size, parts[1] ? parts[1] : *it);
+    }
+    return true;
+}
+
+static void bcm2712_usb_power(void *opaque, int n, int level)
+{
+    BCM2712State *s = opaque;
+
+    /* DWC2 answers only while the firmware has its domain powered. */
+    memory_region_set_enabled(&((BCM2712Stall *)
+                                g_ptr_array_index(s->stalls, 0))->mr, !level);
+}
 
 static void bcm2712_init(Object *obj)
 {
@@ -231,6 +360,16 @@ static void bcm2712_realize(DeviceState *dev, Error **errp)
     sysbus_connect_irq(SYS_BUS_DEVICE(&s->firmware), 0,
                        qdev_get_gpio_in(gic, BCM2712_MBOX_SPI));
 
+    s->stalls = g_ptr_array_new();
+    /* Index 0: DWC2, gated by the firmware USB domain, which starts off. */
+    bcm2712_add_stall(s, BCM2712_DWC2, BCM2712_DWC2_SIZE,
+                      "dwc2 (USB power domain off)");
+    qdev_connect_gpio_out_named(DEVICE(&s->firmware), "usb-power", 0,
+        qemu_allocate_irq(bcm2712_usb_power, s, 0));
+    if (!bcm2712_parse_stalls(s, errp)) {
+        return;
+    }
+
     memory_region_init_io(&s->rescal, OBJECT(s), &bcm2712_rescal_ops, s,
                           "bcm2712-rescal", 0x10);
     memory_region_add_subregion(get_system_memory(), BCM2712_RESCAL,
@@ -249,6 +388,8 @@ static void bcm2712_realize(DeviceState *dev, Error **errp)
 
 static const Property bcm2712_properties[] = {
     DEFINE_PROP_BOOL("sdio-wifi", BCM2712State, sdio_wifi, false),
+    DEFINE_PROP_STRING("gated-access", BCM2712State, gated_access),
+    DEFINE_PROP_STRING("stall-ranges", BCM2712State, stall_ranges),
 };
 
 static void bcm2712_class_init(ObjectClass *oc, const void *data)

@@ -68,6 +68,15 @@ struct BCM2712State {
     BCM2712MIPState mip1;
     BCM2712PCIeHost pcie1;
     BCM2712PCIeHost pcie2;     /* RP1 */
+
+    /* Bus stalls: see bcm2712_bus_stall() */
+    char *gated_access;         /* "hang", "serror" or "log" */
+    char *stall_ranges;         /* "base+size[:name],..." */
+    GPtrArray *stalls;
+    MemoryRegion usb_gate;      /* DWC2 while the USB domain is off */
 };
+
+#define BCM2712_DWC2            UINT64_C(0x1000480000)
+#define BCM2712_DWC2_SIZE       0x10000
 
 #endif
