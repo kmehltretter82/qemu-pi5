@@ -267,3 +267,21 @@ Still different: bcm2712-iommu (not modelled, WARNING in probe), RP1 USB
 the RP1 firmware mailbox, Bluetooth (UART to the CYW43455).
 The stock RT kernel with the 7.4 DTB still boots to userspace with all of
 this, KASLR included.
+
+## Result (2026-12-13): the hang is reproduced
+
+The bisect on the board (linux-locking-formal
+`kernel/locking/rt-spin-trylock/rfc-v4/pi500/bisect/RESULTS.md`) found the
+trigger: the 7.4 `bcm2712-d-rpi-5-b.dtb` root compatible is
+`"raspberrypi,5-model-b-d0", "brcm,bcm2712-d0"`, without `"brcm,bcm2712"`.
+With that, the Pi 5 firmware (2026-05-26) never enters the kernel: neither
+Linux nor an 84-byte PSCI-reset image nor a 120-byte watchdog-reset image
+runs, while the same DTB with `"brcm,bcm2712"` boots all three.
+
+`raspi500p` now does the same when firmware-fixups is on (the default): it
+reports `raspi5 firmware: root compatible lacks "brcm,bcm2712"` and keeps
+every core powered off, so the guest is silent, as on the board.
+`-machine firmware-fixups=off` boots such a DTB anyway.
+
+None of the register-level models above was the cause. They stay, because
+they make the model's boot match the board's dmesg.

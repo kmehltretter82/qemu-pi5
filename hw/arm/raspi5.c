@@ -16,6 +16,8 @@
 #include "system/address-spaces.h"
 #include "system/blockdev.h"
 #include "system/device_tree.h"
+#include "system/reset.h"
+#include "target/arm/cpu.h"
 #include <libfdt.h>
 
 #define TYPE_RASPI5_BASE_MACHINE MACHINE_TYPE_NAME("raspi5-base")
@@ -27,6 +29,7 @@ struct Raspi5MachineState {
     struct arm_boot_info bootinfo;
     bool sdio_wifi;
     bool firmware_fixups;
+    bool firmware_refuses;
 };
 
 struct Raspi5MachineClass {
@@ -341,6 +344,22 @@ static void raspi5_modify_dtb(const struct arm_boot_info *info, void *fdt)
         return;
     }
 
+    /*
+     * The Pi 5 firmware (2026-05-26, 0x6a15b5c5) never enters the kernel
+     * when the root compatible lacks "brcm,bcm2712": on a Pi 500+ neither
+     * Linux nor a bare PSCI or watchdog reset image runs with the upstream
+     * 7.4 bcm2712-d-rpi-5-b.dtb ("brcm,bcm2712-d0" only), while the same
+     * DTB with "brcm,bcm2712" boots.  Do the same: the CPUs never start.
+     */
+    if (fdt_node_check_compatible(fdt, 0, "brcm,bcm2712") != 0) {
+        error_report("raspi5 firmware: root compatible lacks \"brcm,bcm2712\"; "
+                     "the Pi 5 firmware does not start the kernel with this "
+                     "device tree (use -machine firmware-fixups=off to boot "
+                     "it anyway)");
+        s->firmware_refuses = true;
+        return;
+    }
+
     reg[n++] = 0;
     reg[n++] = RASPI5_VC_HOLE_BASE;
     if (low > RASPI5_VC_HOLE_END) {
@@ -372,6 +391,24 @@ static void raspi5_modify_dtb(const struct arm_boot_info *info, void *fdt)
 
         qemu_guest_getrandom_nofail(&seed, sizeof(seed));
         qemu_fdt_setprop_u64(fdt, "/chosen", "kaslr-seed", seed);
+    }
+}
+
+/* After the CPUs' own reset: keep every core off if the firmware refused. */
+static void raspi5_firmware_hold(void *opaque)
+{
+    Raspi5MachineState *s = opaque;
+
+    if (!s->firmware_refuses) {
+        return;
+    }
+    for (int i = 0; i < BCM2712_NCPUS; i++) {
+        CPUState *cs = CPU(&s->soc.cpu[i]);
+
+        cs->halted = 1;
+        cs->exception_index = EXCP_HLT;
+        ARM_CPU(cs)->power_state = PSCI_OFF;
+        ARM_CPU(cs)->env.halt_reason = HALT_PSCI;
     }
 }
 
@@ -449,6 +486,7 @@ static void raspi5_init(MachineState *machine)
     s->bootinfo.modify_dtb = raspi5_modify_dtb;
     s->bootinfo.psci_conduit = QEMU_PSCI_CONDUIT_SMC;
     arm_load_kernel(&s->soc.cpu[0], machine, &s->bootinfo);
+    qemu_register_reset(raspi5_firmware_hold, s);
 }
 
 static void raspi5_instance_init(Object *obj)
