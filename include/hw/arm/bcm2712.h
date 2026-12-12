@@ -8,6 +8,7 @@
 #include "hw/core/sysbus.h"
 #include "hw/intc/arm_gic.h"
 #include "hw/intc/bcm2712_mip.h"
+#include "hw/misc/bcm2712_firmware.h"
 #include "hw/pci-host/bcm2712_pcie.h"
 #include "hw/char/pl011.h"
 #include "hw/sd/bcm2712_sdhci.h"
@@ -34,6 +35,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(BCM2712State, BCM2712)
 #define BCM2712_SDIO2           UINT64_C(0x1001100000)
 #define BCM2712_SDIO2_CFG       UINT64_C(0x1001100400)
 #define BCM2712_SDIO2_SPI       274
+#define BCM2712_MBOX            UINT64_C(0x107c013880)
+#define BCM2712_MBOX_SPI        33
+#define BCM2712_RESCAL          UINT64_C(0x1000119500)
 #define BCM2712_PERIPH_BASE     UINT64_C(0x1000000000)
 #define BCM2712_PERIPH_SIZE     UINT64_C(0x100000000)
 #define BCM2712_MIP0            UINT64_C(0x1000130000)
@@ -54,6 +58,9 @@ struct BCM2712State {
     BCM2712SDHCIState sdio2;
     bool sdio_wifi;
     BCM2712MIPState mip0;
+    BCM2712FirmwareState firmware;
+    MemoryRegion rescal;
+    uint32_t rescal_start;
     BCM2712MIPState mip1;
     BCM2712PCIeHost pcie1;
 };

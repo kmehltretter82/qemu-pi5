@@ -10,6 +10,7 @@
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/misc/unimp.h"
+#include "system/address-spaces.h"
 #include "system/system.h"
 #include "target/arm/gtimer.h"
 
@@ -18,6 +19,42 @@ static qemu_irq bcm2712_ppi(BCM2712State *s, unsigned cpu, unsigned intid)
     return qdev_get_gpio_in(DEVICE(&s->gic),
                            BCM2712_GIC_SPIS + cpu * GIC_INTERNAL + intid);
 }
+
+/*
+ * SATA/PCIe resistor calibration (drivers/reset/reset-brcmstb-rescal.c):
+ * START bit 0 begins a calibration, STATUS bit 0 reports it finished.
+ * Calibration completes at once.
+ */
+static uint64_t bcm2712_rescal_read(void *opaque, hwaddr addr, unsigned size)
+{
+    BCM2712State *s = opaque;
+
+    switch (addr) {
+    case 0x0:
+        return s->rescal_start;
+    case 0x8:
+        return s->rescal_start & 1;
+    default:
+        return 0;
+    }
+}
+
+static void bcm2712_rescal_write(void *opaque, hwaddr addr, uint64_t value,
+                                 unsigned size)
+{
+    BCM2712State *s = opaque;
+
+    if (addr == 0x0) {
+        s->rescal_start = value;
+    }
+}
+
+static const MemoryRegionOps bcm2712_rescal_ops = {
+    .read = bcm2712_rescal_read,
+    .write = bcm2712_rescal_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4 },
+};
 
 static void bcm2712_init(Object *obj)
 {
@@ -33,6 +70,8 @@ static void bcm2712_init(Object *obj)
     object_initialize_child(obj, "uart10", &s->uart10, TYPE_PL011);
     object_initialize_child(obj, "sdio1", &s->sdio1, TYPE_BCM2712_SDHCI);
     object_initialize_child(obj, "mip0", &s->mip0, TYPE_BCM2712_MIP);
+    object_initialize_child(obj, "firmware", &s->firmware,
+                            TYPE_BCM2712_FIRMWARE);
     object_initialize_child(obj, "mip1", &s->mip1, TYPE_BCM2712_MIP);
     object_initialize_child(obj, "pcie1", &s->pcie1,
                             TYPE_BCM2712_PCIE_HOST);
@@ -161,6 +200,18 @@ static void bcm2712_realize(DeviceState *dev, Error **errp)
     }
     sysbus_connect_irq(SYS_BUS_DEVICE(&s->pcie1), 4,
                        qdev_get_gpio_in(gic, BCM2712_PCIE1_CTRL_SPI));
+
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->firmware), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->firmware), 0, BCM2712_MBOX);
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->firmware), 0,
+                       qdev_get_gpio_in(gic, BCM2712_MBOX_SPI));
+
+    memory_region_init_io(&s->rescal, OBJECT(s), &bcm2712_rescal_ops, s,
+                          "bcm2712-rescal", 0x10);
+    memory_region_add_subregion(get_system_memory(), BCM2712_RESCAL,
+                                &s->rescal);
 
     /*
      * Every BCM2712 peripheral without a model reads as zero and ignores
