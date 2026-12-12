@@ -4,3 +4,11 @@
 # 'absent' for RP1 nodes partly reflects the vendor tree's different RP1
 # addressing; DWC2 and the l2-intc at 0x7d517000 are explicitly disabled.
 
+0x00480000 usb                      brcm,bcm2835-usb                   vendor-live: disabled
+0x40018000 clocks                   raspberrypi,rp1-clocks             vendor-live: absent
+0x4009c000 pwm                      raspberrypi,rp1-pwm                vendor-live: absent
+0x400d0000 pinctrl                  raspberrypi,rp1-gpio               vendor-live: absent
+0x40100000 ethernet                 raspberrypi,rp1-gem                vendor-live: absent
+0x40200000 usb                      snps,dwc3                          vendor-live: absent
+0x40300000 usb                      snps,dwc3                          vendor-live: absent
+0x7d517000 interrupt-controller     brcm,bcm7271-l2-intc               vendor-live: disabled
