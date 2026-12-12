@@ -248,3 +248,22 @@ Vendor kernel in QEMU, differences from its real boot still to explain:
 bcm2712-iommu probe warnings (IOMMU not modelled) and an "SP/PC alignment
 exception" 1.1 s after /sbin/init (QEMU userspace). Note: `-d unimp` on a
 long vendor-kernel run wrote 4.7 GB; use it only on short runs.
+
+2026-12-12, phase 4.1 (vendor kernel, board dmesg against QEMU, timestamps
+and numbers normalised): 268 common lines before, 276 after these fixes,
+each checked against the board's dmesg:
+
+* firmware variant start_cd and hash 086b83e3... (were "start", no hash);
+* firmware RTC tags 0x30087/0x38087: rpi-rtc registers and counts from
+  1970 at power-on, as on the board (the Pi 500+ has no RTC battery);
+* RP1 SYSINFO chip id 0x20001927 (vendor rp1 driver said "wrong chip id");
+* AVS RO_TEMP_STATUS with a valid 50 degC code (`-global
+  bcm2712.avs-temp-mc=...`); the thermal zone no longer fails;
+* /chosen kaslr-seed: "KASLR enabled", as on the board;
+* tag replies no longer write past the tag's value buffer.
+
+Still different: bcm2712-iommu (not modelled, WARNING in probe), RP1 USB
+("not a DesignWare USB3 DRD Core"), SDIO2 caps (no base clock), GEM PTP,
+the RP1 firmware mailbox, Bluetooth (UART to the CYW43455).
+The stock RT kernel with the 7.4 DTB still boots to userspace with all of
+this, KASLR included.

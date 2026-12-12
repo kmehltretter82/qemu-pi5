@@ -73,7 +73,9 @@ struct BCM2712State {
     char *gated_access;         /* "hang", "serror" or "log" */
     char *stall_ranges;         /* "base+size[:name],..." */
     GPtrArray *stalls;
-    MemoryRegion usb_gate;      /* DWC2 while the USB domain is off */
+    MemoryRegion usb_gate;
+    MemoryRegion avs;
+    uint32_t avs_temp_mc;  /* SoC temperature, milli-degC */      /* DWC2 while the USB domain is off */
 };
 
 #define BCM2712_DWC2            UINT64_C(0x1000480000)

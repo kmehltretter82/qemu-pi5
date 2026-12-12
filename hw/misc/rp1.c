@@ -138,6 +138,31 @@ static void rp1_apbs_write(void *opaque, hwaddr addr, uint64_t value,
                   " = 0x%" PRIx64 "\n", addr, value);
 }
 
+/*
+ * SYSINFO at BAR1 + 0: CHIP_ID.  The vendor rp1 driver refuses other
+ * values ("wrong chip id"); the board prints "rp1 0002:01:00.0: chip_id
+ * 0x20001927" (C0 silicon).
+ */
+#define RP1_SYSINFO_SIZE    0x10
+#define RP1_C0_CHIP_ID      0x20001927
+
+static uint64_t rp1_sysinfo_read(void *opaque, hwaddr addr, unsigned size)
+{
+    return addr == 0 ? RP1_C0_CHIP_ID : 0;
+}
+
+static void rp1_sysinfo_write(void *opaque, hwaddr addr, uint64_t v,
+                              unsigned size)
+{
+}
+
+static const MemoryRegionOps rp1_sysinfo_ops = {
+    .read = rp1_sysinfo_read,
+    .write = rp1_sysinfo_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4 },
+};
+
 static const MemoryRegionOps rp1_apbs_ops = {
     .read = rp1_apbs_read,
     .write = rp1_apbs_write,
@@ -231,6 +256,9 @@ static void rp1_realize(PCIDevice *pdev, Error **errp)
     memory_region_init_io(&s->clocks, OBJECT(s), &rp1_clk_ops, s,
                           "rp1-clocks", RP1_CLK_SIZE);
     memory_region_add_subregion(&s->bar1, RP1_CLK_BASE, &s->clocks);
+    memory_region_init_io(&s->sysinfo, OBJECT(s), &rp1_sysinfo_ops, s,
+                          "rp1-sysinfo", RP1_SYSINFO_SIZE);
+    memory_region_add_subregion(&s->bar1, 0, &s->sysinfo);
 
     qdev_init_gpio_in(DEVICE(s), rp1_irq, RP1_NUM_IRQS);
 

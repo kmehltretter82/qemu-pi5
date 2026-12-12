@@ -25,6 +25,7 @@
 #include "migration/vmstate.h"
 #include "system/address-spaces.h"
 #include "exec/cpu-common.h"
+#include "qemu/timer.h"
 #include "trace.h"
 
 /* Register offsets, drivers/mailbox/bcm2835-mailbox.c */
@@ -76,6 +77,12 @@
 #define T_SET_CLOCK_STATE       0x00038001
 #define T_SET_CLOCK_RATE        0x00038002
 #define T_SET_DOMAIN_STATE      0x00038030
+#define T_GET_RTC_REG           0x00030087
+#define T_SET_RTC_REG           0x00038087
+
+/* rpi-rtc registers (RTC_TIME .. RTC_BBAT_VOLTS) */
+#define RTC_TIME                0
+#define RTC_NREGS               8
 
 /* Recorded on the Pi 500+, clock ids 1..16: state, rate, max, min. */
 static const uint32_t pi500p_clocks[BCM2712_FW_NCLOCKS][4] = {
@@ -139,8 +146,44 @@ static int bcm2712_fw_tag(BCM2712FirmwareState *s, uint32_t tag, hwaddr v,
         wr(v, s->fw_revision);
         return 4;
     case T_GET_FIRMWARE_VARIANT:
-        wr(v, 1);           /* start */
+        wr(v, 4);           /* start_cd, as on the recorded board */
         return 4;
+    case T_GET_FIRMWARE_HASH:
+        /* "Firmware hash is 086b83e3000...", recorded */
+        wr(v, 0x086b83e3);
+        for (int i = 4; i < 20; i += 4) {
+            wr(v + i, 0);
+        }
+        return 20;
+    case T_GET_RTC_REG:
+    case T_SET_RTC_REG:
+        /*
+         * The Pi 500+ RTC has no battery fitted: it counts from 1970 at
+         * power-on ("setting system clock to 1970-01-01T00:00:40" on the
+         * board).  Model RTC_TIME as seconds of guest time; keep the
+         * other registers (alarm, charger) as written.
+         */
+        id = rd(v);
+        if (id >= RTC_NREGS) {
+            return -1;
+        }
+        if (tag == T_SET_RTC_REG) {
+            val = rd(v + 4);
+            if (id == RTC_TIME) {
+                s->rtc_offset = (int64_t)val -
+                    qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / NANOSECONDS_PER_SECOND;
+            } else {
+                s->rtc[id] = val;
+            }
+        }
+        if (id == RTC_TIME) {
+            val = s->rtc_offset +
+                qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / NANOSECONDS_PER_SECOND;
+        } else {
+            val = s->rtc[id];
+        }
+        wr(v + 4, val);
+        return 8;
     case T_GET_BOARD_MODEL:
         wr(v, 0);
         return 4;
@@ -288,7 +331,26 @@ static void bcm2712_fw_property(BCM2712FirmwareState *s, hwaddr buf)
             break;
         }
         bufsize = rd(p + 4);
-        resp = bcm2712_fw_tag(s, tag, p + 12, bufsize);
+        if (p + 12 + bufsize > end) {
+            status = STATUS_ERROR;
+            break;
+        }
+        /*
+         * The firmware never writes past a tag's value buffer; it reports
+         * the full length and the caller sees it is truncated.  Handlers
+         * here write their whole answer, so restore what lies beyond.
+         */
+        {
+            uint8_t after[256];
+            hwaddr tail = p + 12 + bufsize;
+            hwaddr n = MIN(sizeof(after), end - tail);
+
+            address_space_read(&address_space_memory, tail, MEMTXATTRS_UNSPECIFIED, after, n);
+            resp = bcm2712_fw_tag(s, tag, p + 12, bufsize);
+            if (resp > (int)bufsize) {
+                address_space_write(&address_space_memory, tail, MEMTXATTRS_UNSPECIFIED, after, n);
+            }
+        }
         trace_bcm2712_fw_tag(tag, bufsize, resp);
         if (resp < 0) {
             qemu_log_mask(LOG_UNIMP, "bcm2712-fw: unknown tag 0x%08x\n", tag);
@@ -370,6 +432,8 @@ static void bcm2712_fw_reset(DeviceState *dev)
     BCM2712FirmwareState *s = BCM2712_FIRMWARE(dev);
 
     s->head = s->count = s->config = 0;
+    memset(s->rtc, 0, sizeof(s->rtc));
+    s->rtc_offset = 0;
     for (unsigned i = 0; i < BCM2712_FW_NCLOCKS; i++) {
         s->clk_state[i] = pi500p_clocks[i][0] & 1;
         s->clk_rate[i] = pi500p_clocks[i][1];

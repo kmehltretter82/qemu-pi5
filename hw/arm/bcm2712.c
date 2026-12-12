@@ -185,6 +185,41 @@ static void bcm2712_usb_power(void *opaque, int n, int level)
                                 g_ptr_array_index(s->stalls, 0))->mr, !level);
 }
 
+/*
+ * AVS monitor: only RO_TEMP_STATUS (0x200) is modelled.  bcm2711_thermal
+ * needs a valid bit (16 or 10) and a 10-bit code; the DT coefficients
+ * are slope -550, offset 450000 (milli-degC), so code =
+ * (450000 - temp) / 550.  Temperature from the avs-temp-mc property.
+ */
+#define BCM2712_AVS             UINT64_C(0x107d542000)
+#define BCM2712_AVS_SIZE        0xf00
+#define AVS_RO_TEMP_STATUS      0x200
+
+static uint64_t bcm2712_avs_read(void *opaque, hwaddr addr, unsigned size)
+{
+    BCM2712State *s = opaque;
+    int32_t code;
+
+    if (addr != AVS_RO_TEMP_STATUS) {
+        return 0;
+    }
+    code = (450000 - (int32_t)s->avs_temp_mc) / 550;
+    code = MAX(0, MIN(code, 0x3ff));
+    return (1u << 16) | (1u << 10) | code;
+}
+
+static void bcm2712_avs_write(void *opaque, hwaddr addr, uint64_t v,
+                              unsigned size)
+{
+}
+
+static const MemoryRegionOps bcm2712_avs_ops = {
+    .read = bcm2712_avs_read,
+    .write = bcm2712_avs_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 4, .max_access_size = 4 },
+};
+
 static void bcm2712_init(Object *obj)
 {
     BCM2712State *s = BCM2712(obj);
@@ -370,6 +405,10 @@ static void bcm2712_realize(DeviceState *dev, Error **errp)
         return;
     }
 
+    memory_region_init_io(&s->avs, OBJECT(s), &bcm2712_avs_ops, s,
+                          "bcm2712-avs", BCM2712_AVS_SIZE);
+    memory_region_add_subregion(get_system_memory(), BCM2712_AVS, &s->avs);
+
     memory_region_init_io(&s->rescal, OBJECT(s), &bcm2712_rescal_ops, s,
                           "bcm2712-rescal", 0x10);
     memory_region_add_subregion(get_system_memory(), BCM2712_RESCAL,
@@ -389,6 +428,7 @@ static void bcm2712_realize(DeviceState *dev, Error **errp)
 static const Property bcm2712_properties[] = {
     DEFINE_PROP_BOOL("sdio-wifi", BCM2712State, sdio_wifi, false),
     DEFINE_PROP_STRING("gated-access", BCM2712State, gated_access),
+    DEFINE_PROP_UINT32("avs-temp-mc", BCM2712State, avs_temp_mc, 50000),
     DEFINE_PROP_STRING("stall-ranges", BCM2712State, stall_ranges),
 };
 

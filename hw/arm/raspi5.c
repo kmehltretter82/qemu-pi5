@@ -6,6 +6,7 @@
 #include "qemu/osdep.h"
 #include "qemu/error-report.h"
 #include "qemu/units.h"
+#include "qemu/guest-random.h"
 #include "qapi/error.h"
 #include "hw/arm/bcm2712.h"
 #include "hw/arm/boot.h"
@@ -365,6 +366,13 @@ static void raspi5_modify_dtb(const struct arm_boot_info *info, void *fdt)
     qemu_fdt_setprop_string(fdt, "/chosen", "bootargs", args);
     qemu_fdt_setprop_cell(fdt, "/chosen", "rpi-boardrev-ext", 0x20000000);
     qemu_fdt_setprop_cell(fdt, "/chosen", "rpi-country-code", 5);
+    /* The firmware hands Linux a KASLR seed ("KASLR enabled" on the board). */
+    {
+        uint64_t seed;
+
+        qemu_guest_getrandom_nofail(&seed, sizeof(seed));
+        qemu_fdt_setprop_u64(fdt, "/chosen", "kaslr-seed", seed);
+    }
 }
 
 static bool raspi5_get_firmware_fixups(Object *obj, Error **errp)

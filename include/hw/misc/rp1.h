@@ -22,6 +22,7 @@ struct RP1State {
     MemoryRegion sram;      /* BAR2 */
     MemoryRegion apbs;
     MemoryRegion clocks;
+    MemoryRegion sysinfo;
     uint32_t clk[RP1_CLK_SIZE / 4];
     UnimplementedDeviceState unimp;
     CadenceGEMState gem;

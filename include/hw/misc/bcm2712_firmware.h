@@ -19,7 +19,9 @@ struct BCM2712FirmwareState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
     qemu_irq irq;
-    qemu_irq usb_power;     /* level: firmware USB power domain on */
+    qemu_irq usb_power;
+    uint32_t rtc[8];
+    int64_t rtc_offset;     /* level: firmware USB power domain on */
     uint32_t fifo[BCM2712_FW_FIFO];
     uint32_t head, count, config;
     uint32_t clk_state[BCM2712_FW_NCLOCKS];
