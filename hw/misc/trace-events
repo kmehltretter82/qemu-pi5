@@ -448,3 +448,6 @@ bcm2712_fw_tag(uint32_t tag, uint32_t bufsize, int resp) "tag 0x%08x bufsize %u 
 bcm2712_fw_clock(uint32_t tag, uint32_t id, uint32_t val) "tag 0x%08x clock %u val 0x%08x"
 bcm2712_fw_domain(bool set, uint32_t id, uint32_t val) "set %d domain %u val %u"
 bcm2712_fw_power(bool set, uint32_t id, uint32_t val) "set %d legacy power id %u val 0x%x"
+
+# rp1.c
+rp1_msix(unsigned src, bool level, uint32_t cfg) "source %u level %d cfg 0x%x"

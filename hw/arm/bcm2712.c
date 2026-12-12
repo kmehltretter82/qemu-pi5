@@ -75,6 +75,8 @@ static void bcm2712_init(Object *obj)
     object_initialize_child(obj, "mip1", &s->mip1, TYPE_BCM2712_MIP);
     object_initialize_child(obj, "pcie1", &s->pcie1,
                             TYPE_BCM2712_PCIE_HOST);
+    object_initialize_child(obj, "pcie2", &s->pcie2,
+                            TYPE_BCM2712_PCIE_HOST);
 }
 
 static void bcm2712_realize(DeviceState *dev, Error **errp)
@@ -200,6 +202,27 @@ static void bcm2712_realize(DeviceState *dev, Error **errp)
     }
     sysbus_connect_irq(SYS_BUS_DEVICE(&s->pcie1), 4,
                        qdev_get_gpio_in(gic, BCM2712_PCIE1_CTRL_SPI));
+
+    /* PCIe2 is the x4 port to RP1; its MSI-X land in MIP0. */
+    qdev_prop_set_string(DEVICE(&s->pcie2), "bus-name", "pcie2");
+    qdev_prop_set_uint32(DEVICE(&s->pcie2), "domain", 2);
+    bcm2712_pcie_set_msi_region(&s->pcie2, &s->mip0.message, BCM2712_MIP0);
+    if (!sysbus_realize(SYS_BUS_DEVICE(&s->pcie2), errp)) {
+        return;
+    }
+    sysbus_mmio_map(SYS_BUS_DEVICE(&s->pcie2), 0, BCM2712_PCIE2);
+    for (unsigned i = 0; i < 4; i++) {
+        sysbus_connect_irq(SYS_BUS_DEVICE(&s->pcie2), i,
+                           qdev_get_gpio_in(gic,
+                               BCM2712_PCIE2_INTX_BASE + i));
+    }
+    sysbus_connect_irq(SYS_BUS_DEVICE(&s->pcie2), 4,
+                       qdev_get_gpio_in(gic, BCM2712_PCIE2_CTRL_SPI));
+    if (!pci_realize_and_unref(pci_new(PCI_DEVFN(0, 0), TYPE_RP1),
+                               pci_bridge_get_sec_bus(PCI_BRIDGE(&s->pcie2.root)),
+                               errp)) {
+        return;
+    }
 
     if (!sysbus_realize(SYS_BUS_DEVICE(&s->firmware), errp)) {
         return;

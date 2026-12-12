@@ -369,6 +369,7 @@ config RASPI5
     select BCM2712_SDHCI
     select UNIMP
     select BCM2712_FIRMWARE
+    select RP1
 
 config RASPI
     bool

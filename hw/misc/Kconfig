@@ -261,3 +261,10 @@ source macio/Kconfig
 
 config BCM2712_FIRMWARE
     bool
+
+config RP1
+    bool
+    depends on PCI
+    select CADENCE
+    select MSI_NONBROKEN
+    select UNIMP

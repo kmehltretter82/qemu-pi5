@@ -9,6 +9,7 @@
 #include "hw/intc/arm_gic.h"
 #include "hw/intc/bcm2712_mip.h"
 #include "hw/misc/bcm2712_firmware.h"
+#include "hw/misc/rp1.h"
 #include "hw/pci-host/bcm2712_pcie.h"
 #include "hw/char/pl011.h"
 #include "hw/sd/bcm2712_sdhci.h"
@@ -48,6 +49,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(BCM2712State, BCM2712)
 #define BCM2712_PCIE1           UINT64_C(0x1000110000)
 #define BCM2712_PCIE1_INTX_BASE 219
 #define BCM2712_PCIE1_CTRL_SPI  223
+#define BCM2712_PCIE2           UINT64_C(0x1000120000)
+#define BCM2712_PCIE2_INTX_BASE 229
+#define BCM2712_PCIE2_CTRL_SPI  233
 
 struct BCM2712State {
     SysBusDevice parent_obj;
@@ -63,6 +67,7 @@ struct BCM2712State {
     uint32_t rescal_start;
     BCM2712MIPState mip1;
     BCM2712PCIeHost pcie1;
+    BCM2712PCIeHost pcie2;     /* RP1 */
 };
 
 #endif
