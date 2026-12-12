@@ -115,7 +115,7 @@ once on the board.
 |---|---|
 | Read-as-zero fallback, firmware mailbox, PCIe1/2, rescal, RP1 + GEM + clocks, NVMe root | done (45954a0..3e7c792) |
 | Phase 0.1 lockup-panic boot | pending |
-| Phase 0.2 register snapshots | pending |
+| Phase 0.2 register snapshots | first attempt reset the board, see findings |
 | Phase 0.3 firmware state | domains and clocks recorded; DT fixups pending |
 | Phase 0.4 DTB comparison | pending |
 | Phase 0.5 deliberate stall | not authorised |
@@ -123,3 +123,27 @@ once on the board.
 | Phase 2 devices | pending |
 | Phase 3 firmware DT fixups | pending |
 | Phase 4 comparison script | pending |
+
+## Findings
+
+2026-12-12, 20:42 UTC. A read-only `/dev/mem` dump of the phase 0.2 blocks
+under the vendor kernel (6.18.34+rpt-rpi-2712) froze the board; it reset
+itself about a minute later, consistent with the 60 s hardware watchdog
+(`/sys/class/watchdog/watchdog0/timeout`). The dump read, in order:
+l2-intc 0x107d517000 (+0x10), 0x107c502000 (+0x30), 0x107d510600 (+0x30),
+gpio 0x107d508500 (+0x40), 0x107d517c00 (+0x40), pinctrl 0x107d504100
+(+0x20), rng 0x107d208000 (+0x20), avs-monitor 0x107d542000 (+0xf00),
+pm 0x107d200000 (+0x604), reset 0x1001504318 (+0x30), dvp 0x107c700000
+(+0x10), RP1 GPIO banks, RP1 USB 0 and 1 (+0x10000 each). Output was
+buffered and lost, so the stalling address is not known yet. An earlier
+run stopped with EINVAL on the first mmap (page 0x107d517000) before
+reading anything.
+
+So a plain CPU read of a BCM2712/RP1 register range can stall the bus on
+this board, even with the vendor kernel and its drivers active. The next
+dump writes and fsyncs each address to disk before reading it, so the
+last line names the stalling register after the reset.
+
+The board's journal is volatile (`no persistent journal was found`), so the
+absence of earlier boots in `journalctl --list-boots` says nothing about how
+far a test kernel got.
