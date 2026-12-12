@@ -15,6 +15,7 @@
 #include "system/address-spaces.h"
 #include "system/blockdev.h"
 #include "system/device_tree.h"
+#include <libfdt.h>
 
 #define TYPE_RASPI5_BASE_MACHINE MACHINE_TYPE_NAME("raspi5-base")
 OBJECT_DECLARE_TYPE(Raspi5MachineState, Raspi5MachineClass, RASPI5_BASE_MACHINE)
@@ -24,6 +25,7 @@ struct Raspi5MachineState {
     BCM2712State soc;
     struct arm_boot_info bootinfo;
     bool sdio_wifi;
+    bool firmware_fixups;
 };
 
 struct Raspi5MachineClass {
@@ -300,6 +302,81 @@ static void *raspi5_get_dtb(const struct arm_boot_info *info, int *size)
     return fdt;
 }
 
+/*
+ * What the Pi 5 firmware (start4.elf equivalent in the EEPROM bootloader)
+ * does to every device tree it boots, recorded on a Raspberry Pi 500+
+ * (board revision 0x00e04190, firmware 0x6a15b5c5) on 2026-12-12 from
+ * /proc/device-tree and /proc/cmdline under the vendor kernel:
+ *
+ *  - the first GiB of RAM ends at 0x3fc00000; the 4 MiB above it belong to
+ *    the VideoCore (firmware log at 0x3ff23000, bootloader nvram) and are
+ *    not given to Linux, so CMA and early allocations land lower;
+ *  - its own arguments go in front of the cmdline.txt contents;
+ *  - /chosen gains rpi-boardrev-ext and rpi-country-code.
+ *
+ * Disable with -machine firmware-fixups=off to get QEMU's flat layout.
+ */
+#define RASPI5_VC_HOLE_BASE     0x3fc00000ULL
+#define RASPI5_VC_HOLE_END      0x40000000ULL
+#define RASPI5_FW_CMDLINE \
+    "reboot=w coherent_pool=1M 8250.nr_uarts=1 pci=pcie_bus_safe " \
+    "cgroup_disable=memory numa_policy=interleave " \
+    "nvme.max_host_mem_size_mb=32  numa=fake=8 system_heap.max_order=0 " \
+    "iommu_dma_numa_policy=interleave " \
+    "smsc95xx.macaddr=88:A2:9E:C6:3E:C9 " \
+    "vc_mem.mem_base=0x3fc00000 vc_mem.mem_size=0x40000000 "
+
+static void raspi5_modify_dtb(const struct arm_boot_info *info, void *fdt)
+{
+    Raspi5MachineState *s = container_of(info, Raspi5MachineState, bootinfo);
+    uint64_t ram = info->ram_size;
+    uint64_t low = MIN(ram, 4 * GiB);
+    g_autofree char *args = NULL;
+    const char *old;
+    uint64_t reg[6];
+    int n = 0;
+
+    if (!s->firmware_fixups) {
+        return;
+    }
+
+    reg[n++] = 0;
+    reg[n++] = RASPI5_VC_HOLE_BASE;
+    if (low > RASPI5_VC_HOLE_END) {
+        reg[n++] = RASPI5_VC_HOLE_END;
+        reg[n++] = low - RASPI5_VC_HOLE_END;
+    }
+    if (ram > 4 * GiB) {
+        reg[n++] = 4 * GiB;
+        reg[n++] = ram - 4 * GiB;
+    }
+    if (fdt_path_offset(fdt, "/memory@0") >= 0) {
+        uint64_t be[6];
+
+        for (int i = 0; i < n; i++) {
+            /* #address-cells = #size-cells = 2 on BCM2712 */
+            be[i] = cpu_to_be64(reg[i]);
+        }
+        qemu_fdt_setprop(fdt, "/memory@0", "reg", be, n * sizeof(be[0]));
+    }
+
+    old = qemu_fdt_getprop(fdt, "/chosen", "bootargs", NULL, NULL);
+    args = g_strconcat(RASPI5_FW_CMDLINE, old ? old : "", NULL);
+    qemu_fdt_setprop_string(fdt, "/chosen", "bootargs", args);
+    qemu_fdt_setprop_cell(fdt, "/chosen", "rpi-boardrev-ext", 0x20000000);
+    qemu_fdt_setprop_cell(fdt, "/chosen", "rpi-country-code", 5);
+}
+
+static bool raspi5_get_firmware_fixups(Object *obj, Error **errp)
+{
+    return RASPI5_BASE_MACHINE(obj)->firmware_fixups;
+}
+
+static void raspi5_set_firmware_fixups(Object *obj, bool value, Error **errp)
+{
+    RASPI5_BASE_MACHINE(obj)->firmware_fixups = value;
+}
+
 static bool raspi5_get_sdio_wifi(Object *obj, Error **errp)
 {
     return RASPI5_BASE_MACHINE(obj)->sdio_wifi;
@@ -361,8 +438,14 @@ static void raspi5_init(MachineState *machine)
     s->bootinfo.board_id = -1;
     s->bootinfo.loader_start = 0;
     s->bootinfo.get_dtb = raspi5_get_dtb;
+    s->bootinfo.modify_dtb = raspi5_modify_dtb;
     s->bootinfo.psci_conduit = QEMU_PSCI_CONDUIT_SMC;
     arm_load_kernel(&s->soc.cpu[0], machine, &s->bootinfo);
+}
+
+static void raspi5_instance_init(Object *obj)
+{
+    RASPI5_BASE_MACHINE(obj)->firmware_fixups = true;
 }
 
 static void raspi5_base_class_init(ObjectClass *oc, const void *data)
@@ -389,6 +472,13 @@ static void raspi5_base_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(
         oc, "sdio-wifi",
         "attach the experimental CYW43455-compatible endpoint to SDIO2");
+    object_class_property_add_bool(oc, "firmware-fixups",
+                                   raspi5_get_firmware_fixups,
+                                   raspi5_set_firmware_fixups);
+    object_class_property_set_description(
+        oc, "firmware-fixups",
+        "apply the Pi 5 firmware's device-tree changes: VideoCore memory "
+        "hole, cmdline prefix, /chosen properties (default on)");
 }
 
 static void raspi5b_class_init(ObjectClass *oc, const void *data)
@@ -438,6 +528,7 @@ static const TypeInfo raspi5_types[] = {
         .instance_size = sizeof(Raspi5MachineState),
         .class_size = sizeof(Raspi5MachineClass),
         .class_init = raspi5_base_class_init,
+        .instance_init = raspi5_instance_init,
     }, {
         .name = MACHINE_TYPE_NAME("raspi5b"),
         .parent = TYPE_RASPI5_BASE_MACHINE,

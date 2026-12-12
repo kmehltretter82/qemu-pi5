@@ -134,7 +134,7 @@ once on the board.
 | Phase 0.5 deliberate stall | not authorised |
 | Phase 1 gating | stall-ranges + DWC2/USB-domain gate with hang/serror/log done; DT-driven domain map pending |
 | Phase 2 devices | pending |
-| Phase 3 firmware DT fixups | pending |
+| Phase 3 firmware DT fixups | memory hole, cmdline prefix, /chosen done |
 | Phase 4 comparison script | pending |
 
 ## Findings
@@ -233,3 +233,18 @@ silent hang. The vendor kernel uses all of them except DWC2 and the
 0x107d517000 L2 controller (disabled in its tree), so a register stall of
 those is unlikely. Each of the two has been ruled out alone on the board;
 both together have not.
+
+2026-12-12, phase 3 (firmware fixups, `-machine firmware-fixups=on`, the
+default): raspi500p now applies what the Pi 5 firmware does to every DTB,
+as recorded on the board: the VideoCore hole at 0x3fc00000-0x40000000,
+the firmware's cmdline prefix (`numa=fake=8 pci=pcie_bus_safe
+coherent_pool=1M ...`), and /chosen rpi-boardrev-ext and rpi-country-code.
+With the board's live DT, the vendor kernel in QEMU now reproduces the
+board's memory map line for line: eight fake NUMA nodes, the same ranges,
+CMA at 0x3a000000. The stock RT kernel with the 7.4 DTB still boots to
+userspace with the prefix and the hole, so neither causes the hang.
+
+Vendor kernel in QEMU, differences from its real boot still to explain:
+bcm2712-iommu probe warnings (IOMMU not modelled) and an "SP/PC alignment
+exception" 1.1 s after /sbin/init (QEMU userspace). Note: `-d unimp` on a
+long vendor-kernel run wrote 4.7 GB; use it only on short runs.
