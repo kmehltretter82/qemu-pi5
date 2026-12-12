@@ -1,0 +1,125 @@
+# Pi 500+ QEMU fidelity plan: reproduce the RT test kernel hang
+
+Written 2026-12-12. Status is tracked at the end of this file.
+
+## Goal
+
+On a Raspberry Pi 500+ (board revision 0x00e04190), a 7.4.0-rc3 PREEMPT_RT
+kernel booted with the upstream `bcm2712-d-rpi-5-b.dtb` hangs silently: no
+panic, no netconsole, no persistent journal. The same Image, DTB and command
+line boot to userspace on `raspi500p`. The goal is a `raspi500p` that stops
+where the board stops and names the device:
+
+    bcm2712: CPU2 stalled reading 0x107d542000 (avs-monitor), power domain off
+
+## Why the model boots today
+
+Unmodelled BCM2712 and RP1 peripherals read as zero and accept every write at
+once. Real silicon does not: a block whose power domain or clock is off can
+stall the bus, a register can hold a value Linux waits on, a status bit can
+never change. This plan replaces read-as-zero with hardware behaviour, taken
+from measurements on the board rather than guessed.
+
+Unmodelled peripherals the kernel touches before userspace (QEMU `-d unimp`,
+boot order):
+
+| Address | Device | Accesses |
+|---|---|---|
+| 0x107d517000, 0x107c502000, 0x107d510000 | L2 interrupt controllers | 155 |
+| 0x107d508000, 0x107d504000 | GPIO, pinctrl (D0) | 163 |
+| 0x107d208000 | RNG200 | 1322 |
+| 0x107d542000 | AVS monitor, thermal (new in the 7.4 DTB) | 5 |
+| 0x107d200000 | PM, watchdog | 6 |
+| 0x1001504000 | brcmstb reset | 6 |
+| 0x1000480000 | DWC2 USB (new in the 7.4 DTB) | 4 |
+| RP1 +0xd0000..+0xf8000 | RP1 GPIO, pads, RIO (Ethernet PHY reset) | ~160 |
+| RP1 +0x20c000, +0x30c000 | RP1 USB (DWC3/xHCI) | 2 |
+| 0x1001100000 | SDIO2 (Wi-Fi) | 6 |
+| 0x107c700000 | DVP (HDMI clocks) | 6 |
+
+## Phase 0: facts from the board
+
+Everything else is validated against these.
+
+1. Software hang or bus stall: one tryboot with `softlockup_panic=1
+   hung_task_panic=1 nmi_watchdog=1 hardlockup_panic=1
+   sysctl.kernel.panic_on_rcu_stall=1` (with `panic=10` and a netconsole that
+   has a local address). Back on the vendor kernel by itself means a
+   software hang, and the trace comes over netconsole. Still dead means a
+   bus stall, which phase 1 targets.
+2. Register snapshots under the vendor kernel: read-only `/dev/mem` dumps of
+   each suspect block whose power domain is on (as already done for the RP1
+   clock manager). Never read a block whose domain is off: that read may
+   itself stall the board.
+3. Firmware state: every power domain (only 23 is on; USB, domain 6, is off)
+   and clock state, and the DT fixups the firmware applies to an upstream DTB
+   (memory, /chosen, MAC, serial, the failing bcm2712d0 overlay).
+4. Vendor DTB (`bcm2712-rpi-500.dtb`) against the 7.4 DTB: which nodes 7.4
+   enables that the vendor tree leaves off, with their power domains and
+   clocks.
+5. Optional, with the owner's consent: under the vendor kernel, read DWC2's
+   GSNPSID while USB domain 6 is off. A stall proves "powered-off block =
+   bus stall" on this SoC. Costs one power cycle.
+
+## Phase 1: power and clock gating
+
+* Build a gate map from the DT's `power-domains` and `clocks`, driven by the
+  firmware model's domain and clock state and by the BCM2835 PM block.
+* An access through a closed gate takes a configurable action,
+  `-global bcm2712.gated-access=hang|serror|log`:
+  * `hang`: stop the VM, as a stalled AXI transaction would stop the CPU;
+    print address, device, domain, guest PC; leave the monitor usable.
+  * `serror`: complete with a bus error (external abort).
+  * `log`: continue and record.
+* Tests: a qtest per action; a Linux boot with DWC2 enabled must stop in
+  dwc2 when the USB domain is off.
+
+## Phase 2: reset values and polled bits
+
+In suspect order, seed each block with its phase 0 snapshot and model what
+Linux polls:
+
+1. AVS monitor and thermal: real temperature code, syscon.
+2. RNG200: FIFO count and data.
+3. RP1 USB: QEMU `usb-dwc3` / xHCI in BAR1 at +0x200000 and +0x300000.
+4. DWC2: real ID registers when powered, the phase 1 gate when not.
+5. L2 interrupt controllers: register file with interrupt routing.
+6. GPIO, pinctrl, RP1 GPIO/pads/RIO: register files from the dumps.
+7. PM/watchdog, reset controllers, DVP: reset values, self-clearing bits.
+8. SDIO2: the CYW43455 SDIO model already in this tree (`sdio-wifi`).
+
+## Phase 3: firmware fidelity
+
+* Apply the firmware's DT fixups at load time, from the phase 0 capture.
+* Follow `config.txt`/`tryboot.txt` where they change the DT.
+
+## Phase 4: validation against the board
+
+Three reference boots, each on QEMU and on hardware, compared at the first
+divergence:
+
+1. Vendor kernel with its own DTB: must boot.
+2. P13 RT kernel with its DTB (sha256 `4ff6c1aa...`): must boot (it did on
+   hardware).
+3. RFC v4 stock RT kernel with the 7.4 DTB: must stop where hardware stops,
+   with QEMU naming the device.
+
+`scripts/pi500p-compare.sh` runs a kernel/DTB/cmdline, keeps the serial
+log, gate and unimp traces and a "last device touched" report, and diffs
+against a hardware log when one exists. A fix is tried in QEMU first, then
+once on the board.
+
+## Status
+
+| Item | State |
+|---|---|
+| Read-as-zero fallback, firmware mailbox, PCIe1/2, rescal, RP1 + GEM + clocks, NVMe root | done (45954a0..3e7c792) |
+| Phase 0.1 lockup-panic boot | pending |
+| Phase 0.2 register snapshots | pending |
+| Phase 0.3 firmware state | domains and clocks recorded; DT fixups pending |
+| Phase 0.4 DTB comparison | pending |
+| Phase 0.5 deliberate stall | not authorised |
+| Phase 1 gating | pending |
+| Phase 2 devices | pending |
+| Phase 3 firmware DT fixups | pending |
+| Phase 4 comparison script | pending |
