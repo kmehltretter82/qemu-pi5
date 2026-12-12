@@ -190,3 +190,42 @@ Development provenance
 The initial BCM2712 machine, board wiring and associated tests/documentation
 are AI-assisted downstream experimental work. They are not intended for
 submission to upstream QEMU under its current code-provenance policy.
+
+Booting with a hardware device tree (2026-12-12)
+------------------------------------------------
+
+``raspi500p`` boots an unmodified upstream ``bcm2712-d-rpi-5-b.dtb`` and a
+Raspberry Pi 500+ kernel command line to userspace. Since the 2026-12-12
+commits it models:
+
+* every BCM2712 peripheral without a model as read-as-zero
+  (``-d unimp`` lists the accesses, which is the useful part);
+* the VideoCore mailbox property channel, answering with values recorded
+  on a Pi 500+ (board revision 0x00e04190);
+* PCIe1 and PCIe2, the SATA/PCIe rescal block, and an RP1 endpoint
+  behind PCIe2 (MSI-X through MIP0, per-source interrupt config, the
+  clock manager seeded from hardware, and GEM Ethernet as ``eth0``).
+
+Recorded hardware evidence is under ``docs/system/arm/evidence/``.
+
+Example, with an NVMe disk on PCIe1 whose MBR disk id matches the
+command line's ``root=PARTUUID=``::
+
+  qemu-system-aarch64 -M raspi500p -m 16G -accel tcg -display none \
+    -serial stdio -monitor none -no-reboot \
+    -kernel Image -dtb bcm2712-d-rpi-5-b.dtb \
+    -drive if=none,id=nv,file=root.img,format=raw,snapshot=on \
+    -device nvme,drive=nv,serial=pi500p,bus=pcie1 \
+    -d unimp -D unimp.log \
+    -append 'console=tty1 root=PARTUUID=3959e5e0-02 rootwait ... \
+             earlycon=pl011,mmio32,0x107d001000 keep_bootcon'
+
+With ``console=tty1`` on the command line, add ``keep_bootcon`` to keep
+the serial output after the boot console hand-over. Built-in netconsole
+needs a local address (``netconsole=6666@<ip>/eth0,...``); it starts
+before DHCP and otherwise aborts with "no IP address for eth0".
+
+Still read-as-zero: L2 interrupt controllers, GPIO/pinctrl, RNG200,
+AVS/thermal, PM/watchdog, the reset controllers, DWC2, RP1 GPIO/pads,
+RP1 USB, SDIO2 and DVP. A board that hangs where this model boots is
+waiting on one of these.
